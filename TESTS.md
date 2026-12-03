@@ -82,6 +82,20 @@ test('navigates by hash and scrolls target into viewport', async ({page}) => {
 });
 ```
 
+### Reusing the article reading scenario
+
+`PAGE-ARTICLE-001` asserts the visible heading and body of a nested Markdown article.
+The [scenario](src/tests/article-reading/scenario.ts) takes a registration callback;
+the caller registers the test with its Playwright fixtures and supplies `openDocument`,
+`primaryHeading`, and `text`. The public CLI adapter lives in
+[`src/tests/article-reading/index.ts`](src/tests/article-reading/index.ts).
+
+To reuse this scenario in another checkout, copy the scenario and the complete
+[`docs/input/ru/article-reading`](docs/input/ru/article-reading) fixture directory
+from the same full testpack commit. Record the commit and the SHA-256 digests of
+those three files so the test and its inputs can be verified without a network
+request at test time. Test the public CLI with `npm test -- tests/docs.spec.ts --grep PAGE-ARTICLE-001`.
+
 ### Helper function template
 
 ```typescript

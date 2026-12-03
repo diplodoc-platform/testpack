@@ -4,6 +4,7 @@ import './cut';
 import './search';
 import './mermaid';
 import './markdown';
+import './article-reading';
 import './cli';
 import './components';
 import './transform';
