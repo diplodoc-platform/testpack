@@ -7,7 +7,7 @@ const SEARCH_SELECTORS = {
     searchInput: '.dc-search-suggest input',
     searchPopup: '.dc-search-suggest__popup',
     searchList: '.dc-search-suggest__list [role=listbox]',
-    searchItem: '.dc-search-suggest__list .g-list__item',
+    searchItem: '.dc-search-suggest__list [role=option]',
     searchLoader: '.dc-search-suggest__loader',
     searchEmpty: '.dc-search-suggest__list_empty',
     closeButton: '.dc-search-suggest__close',
