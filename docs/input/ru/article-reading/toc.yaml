@@ -1,0 +1,4 @@
+title: Article reading fixture
+items:
+  - name: Calibrating a field beacon
+    href: beacon.md
