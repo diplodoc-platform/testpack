@@ -107,6 +107,17 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           PR_NUMBER: ${{ inputs.pr-number }}
         run: node tools/testpack/scripts/verification-setup.js metadata
+      - name: Upload verified baseline mismatch
+        if: steps.package.outputs.baseline-mismatch != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.baseline-mismatch }}
+          path: baseline-mismatch.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Stop for verified baseline mismatch
+        if: steps.package.outputs.baseline-mismatch != ''
+        run: exit 1
   baseline:
     name: Build reference on an isolated runner
     needs: prepare
@@ -140,7 +151,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ vars.NODE_VERSION || '24' }}
-      - name: Checkout standalone baseline at metapackage SHA
+      - name: Checkout standalone baseline at the verified merge-base
         uses: actions/checkout@v5
         with:
           repository: diplodoc-platform/${{ inputs.package }}
@@ -156,6 +167,11 @@ jobs:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
+      - name: Align the workspace package with the standalone baseline
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.base-sha }}
+          STANDALONE_ROOT: baseline-package
+        run: node tools/testpack/scripts/verification-setup.js align
       - name: Build standalone baseline and record export state
         run: |
           npm ci --ignore-scripts
@@ -308,17 +324,9 @@ jobs:
         working-directory: candidate-package
       - name: Replace submodule with candidate SHA
         env:
-          PACKAGE_PATH: ${{ needs.prepare.outputs.path }}
-          PR_SHA: ${{ inputs.pr-sha }}
-        run: |
-          git -C "${PACKAGE_PATH}" fetch "$GITHUB_WORKSPACE/candidate-package" "${PR_SHA}"
-          git -C "${PACKAGE_PATH}" checkout --detach "${PR_SHA}"
-          ACTUAL_SHA=$(git -C "${PACKAGE_PATH}" rev-parse --verify HEAD)
-          if [ "${ACTUAL_SHA}" != "${PR_SHA,,}" ]; then
-            echo "Submodule checkout ${ACTUAL_SHA} does not match ${PR_SHA}"
-            exit 1
-          fi
-        working-directory: metapackage
+          EXPECTED_SHA: ${{ inputs.pr-sha }}
+          STANDALONE_ROOT: candidate-package
+        run: node tools/testpack/scripts/verification-setup.js align
       - name: Resolve candidate metapackage lock and install
         run: |
           npm install --package-lock-only --ignore-scripts
