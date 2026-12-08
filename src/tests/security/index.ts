@@ -21,7 +21,12 @@ const compare = require('../../../scripts/compare-artifacts');
 const verification = require('../../../scripts/compare-verification');
 const corpus = require('../../../scripts/build-corpus');
 const {compareCorpus} = require('../../../scripts/compare-corpus');
-const {validateInputs, resolveMetadata} = require('../../../scripts/verification-setup');
+const {
+    validateInputs,
+    resolveMetadata,
+    alignWorkspace,
+    baselineMismatchName,
+} = require('../../../scripts/verification-setup');
 const {classifyScope} = require('../../../scripts/golden-scope');
 const {prepareBrowser, inventoryCorpus} = require('../../../scripts/candidate-browser');
 const {resolveRepositoryCorpus} = require('../../../scripts/repository-corpus');
@@ -338,44 +343,142 @@ test.describe('Verification security boundaries', () => {
         expect(() => classifyScope('invalid', head, git)).toThrow('Invalid comparison SHA');
     });
 
-    test('metadata helper resolves exact revisions and rejects wrong candidate identity', () => {
+    test('deep verification uses the PR merge-base and reports a stale synchronized baseline', () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'testpack-metadata-'));
+        const candidate = path.join(root, 'candidate');
+        const metapackage = path.join(root, 'metapackage');
+        const workspacePackage = path.join(metapackage, 'extensions/tabs');
+        const git = (dir: string, ...args: string[]) =>
+            execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
+        const commit = (dir: string, message: string, ...args: string[]) => {
+            git(
+                dir,
+                '-c',
+                'user.name=Testpack',
+                '-c',
+                'user.email=testpack@example.invalid',
+                'commit',
+                '-q',
+                '--allow-empty',
+                '-m',
+                message,
+                ...args,
+            );
+            return git(dir, 'rev-parse', 'HEAD');
+        };
+        const checkout = (dir: string, sha: string) => git(dir, 'checkout', '-q', '--detach', sha);
         try {
-            const initialize = (dir: string) => {
+            for (const dir of [candidate, metapackage, workspacePackage]) {
                 fs.mkdirSync(dir, {recursive: true});
-                const git = (args: string[]) =>
-                    execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
-                git(['init', '-q']);
-                git(['config', 'user.name', 'Fixture']);
-                git(['config', 'user.email', 'fixture@example.invalid']);
-                git(['commit', '-q', '--allow-empty', '-m', 'fixture']);
-                return git(['rev-parse', 'HEAD']);
-            };
-            const candidate = path.join(root, 'candidate');
-            const metapackage = path.join(root, 'metapackage');
-            const sha = initialize(candidate);
-            const metapackageSha = initialize(metapackage);
-            const baseSha = initialize(path.join(metapackage, 'extensions/tabs'));
+                git(dir, 'init', '-q');
+            }
             const manifest = path.join(candidate, 'package.json');
             fs.writeFileSync(manifest, JSON.stringify({name: '@diplodoc/tabs-extension'}));
+            git(candidate, 'add', 'package.json');
+            const oldGitlink = commit(candidate, 'older than the PR base');
+            const baseSha = commit(candidate, 'PR base');
+            const targetSha = commit(candidate, 'master advanced');
+            git(candidate, 'update-ref', 'refs/remotes/origin/master', targetSha);
+            checkout(candidate, baseSha);
+            const sha = commit(candidate, 'dependency PR');
+            git(workspacePackage, 'fetch', '-q', candidate, oldGitlink, targetSha);
+
+            const pin = (gitlink: string) => {
+                checkout(workspacePackage, gitlink);
+                git(
+                    metapackage,
+                    'update-index',
+                    '--add',
+                    '--cacheinfo',
+                    `160000,${gitlink},extensions/tabs`,
+                );
+                return commit(metapackage, 'pin submodule');
+            };
+            const repo = {full_name: 'diplodoc-platform/tabs-extension'};
+            const eventPath = path.join(root, 'event.json');
+            const event = {
+                repository: repo,
+                pull_request: {
+                    number: 168,
+                    user: {login: 'dependabot[bot]'},
+                    head: {repo, sha},
+                    base: {repo, ref: 'master', sha: targetSha},
+                },
+            };
+            fs.writeFileSync(eventPath, JSON.stringify(event));
             const env = {
                 REPOSITORY_NAME: 'tabs-extension',
                 EXPECTED_SHA: sha,
                 PROFILE: 'document-transform',
+                GITHUB_EVENT_NAME: 'pull_request',
+                GITHUB_EVENT_PATH: eventPath,
+                PR_NUMBER: '168',
             };
-            expect(resolveMetadata(env, candidate, metapackage)).toEqual({
+            const read = () => resolveMetadata(env, candidate, metapackage);
+            const olderMeta = pin(oldGitlink);
+            expect(read()).toMatchObject({
                 path: 'extensions/tabs',
                 name: '@diplodoc/tabs-extension',
                 baseSha,
-                metapackageSha,
+                gitlink: oldGitlink,
+                metapackageSha: olderMeta,
             });
+            expect(read().baselineMismatch).toBeUndefined();
+
+            const standalone = path.join(root, 'baseline');
+            git(root, 'clone', '-q', candidate, standalone);
+            checkout(standalone, baseSha);
+            alignWorkspace({...env, EXPECTED_SHA: baseSha}, standalone, metapackage);
+            expect(git(workspacePackage, 'rev-parse', 'HEAD')).toBe(baseSha);
+            expect(git(metapackage, 'rev-parse', 'HEAD')).toBe(olderMeta);
+            expect(read).toThrow('Workspace package does not match the frozen gitlink');
+
+            const currentMeta = pin(targetSha);
+            const mismatch = read().baselineMismatch;
+            expect(mismatch).toEqual({
+                reason: 'baseline_mismatch',
+                repository: 'tabs-extension',
+                number: 168,
+                profile: 'document-transform',
+                headSha: sha,
+                baseSha,
+                targetSha,
+                metapackageSha: currentMeta,
+            });
+            expect(baselineMismatchName('42', '1', mismatch)).toMatch(
+                /^dependency-baseline-mismatch-42-1-[a-f0-9]{64}$/,
+            );
+            expect(baselineMismatchName('42', '1', {...mismatch, targetSha: baseSha})).not.toBe(
+                baselineMismatchName('42', '1', mismatch),
+            );
+            expect(
+                resolveMetadata(
+                    {...env, GITHUB_EVENT_NAME: 'workflow_dispatch'},
+                    candidate,
+                    metapackage,
+                ),
+            ).toMatchObject({baseSha, baselineMismatch: undefined});
+            expect(() =>
+                resolveMetadata({...env, PR_NUMBER: '169'}, candidate, metapackage),
+            ).toThrow('Candidate does not match the GitHub pull request event');
             expect(() =>
                 resolveMetadata({...env, EXPECTED_SHA: 'a'.repeat(40)}, candidate, metapackage),
             ).toThrow('Candidate checkout does not match expected SHA');
             fs.writeFileSync(manifest, JSON.stringify({name: '@diplodoc/cli'}));
-            expect(() => resolveMetadata(env, candidate, metapackage)).toThrow(
-                'Unexpected package name',
-            );
+            expect(read).toThrow('Unexpected package name');
+
+            git(candidate, 'restore', 'package.json');
+            checkout(candidate, targetSha);
+            const rebasedSha = commit(candidate, 'rebased dependency PR');
+            event.pull_request.head.sha = rebasedSha;
+            fs.writeFileSync(eventPath, JSON.stringify(event));
+            expect(
+                resolveMetadata({...env, EXPECTED_SHA: rebasedSha}, candidate, metapackage),
+            ).toMatchObject({
+                baseSha: targetSha,
+                gitlink: targetSha,
+                baselineMismatch: undefined,
+            });
         } finally {
             fs.rmSync(root, {recursive: true, force: true});
         }

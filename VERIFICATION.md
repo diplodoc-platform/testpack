@@ -151,10 +151,21 @@ Playwright output and the HTML report for inspection.
 
 ## Exact-SHA downstream verification
 
-`.github/workflows/downstream-check.yml` checks out the Diplodoc metapackage at
-one resolved immutable `master` SHA, records the base package export state and base corpus, replaces only
-the selected repository's registered submodule with the exact 40-character PR
-SHA, and then:
+`.github/workflows/downstream-check.yml` freezes one Diplodoc metapackage
+SHA. It resolves the standalone baseline as the unique merge-base of the
+candidate and the PR base from the GitHub event. A manual dispatch uses the
+candidate repository’s fetched `master`. Each runner replaces only the selected
+workspace package with its exact standalone SHA before resolving the workspace
+lock and installing. This keeps unrelated package changes out of the comparison
+when the registered gitlink differs from the PR base.
+
+If the gitlink already equals current package `master` and that commit is
+ahead of a same-repository Dependabot PR, the trusted preparation job records a
+`baseline_mismatch` and stops before both builds. The evidence binds the head,
+merge-base, target, metapackage, PR, profile and run attempt. Refresh can use
+this result to rebase the group, then requires new successful CI.
+
+With aligned inputs, the workflow:
 
 1. builds all metapackage workspaces;
 2. rejects newly missing `exports`, `main`, `module` or `types` targets;
