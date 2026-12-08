@@ -83,6 +83,29 @@ function baselineMismatchName(runId, attempt, evidence) {
     return `dependency-baseline-mismatch-${runId}-${attempt}-${digest}`;
 }
 
+function manualComparisonName(env, {baseSha, metapackageSha}) {
+    if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || !env.PR_NUMBER) return '';
+
+    const number = Number(env.PR_NUMBER);
+    const {GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt} = env;
+    if (
+        !Number.isSafeInteger(number) ||
+        ![runId, attempt].every((value) => /^[1-9][0-9]*$/.test(value || ''))
+    )
+        throw new Error('Missing manual comparison identity');
+
+    const identity = [
+        env.REPOSITORY_NAME,
+        number,
+        env.PROFILE,
+        env.EXPECTED_SHA.toLowerCase(),
+        baseSha,
+        metapackageSha,
+    ];
+    const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+    return `Trusted manual comparison ${runId}-${attempt}-${digest}`;
+}
+
 /**
  * Resolve the same frozen metapackage and one trusted baseline for both producers.
  * @param {Object} env Validated workflow input environment.
@@ -187,7 +210,7 @@ function main(command, env = process.env) {
     }
     fs.appendFileSync(
         env.GITHUB_OUTPUT,
-        `path=${metadata.path}\nname=${metadata.name}\nbase-sha=${metadata.baseSha}\nmetapackage-sha=${metadata.metapackageSha}\nbaseline-mismatch=${artifact}\n`,
+        `path=${metadata.path}\nname=${metadata.name}\nbase-sha=${metadata.baseSha}\nmetapackage-sha=${metadata.metapackageSha}\nbaseline-mismatch=${artifact}\nmanual-comparison=${manualComparisonName(env, metadata)}\n`,
     );
     fs.appendFileSync(
         env.GITHUB_STEP_SUMMARY,
@@ -199,4 +222,10 @@ function main(command, env = process.env) {
 }
 
 if (require.main === module) main(process.argv[2]);
-module.exports = {validateInputs, resolveMetadata, alignWorkspace, baselineMismatchName};
+module.exports = {
+    validateInputs,
+    resolveMetadata,
+    alignWorkspace,
+    baselineMismatchName,
+    manualComparisonName,
+};
