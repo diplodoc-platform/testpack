@@ -294,11 +294,15 @@ test.describe('Mermaid', () => {
         });
 
         test('should render SVGs for all valid mermaid diagrams', async ({page}) => {
-            const svgs = page.locator(selectors.mermaidSvg);
+            const diagrams = page.locator(selectors.mermaidDiv);
+            const count = await diagrams.count();
 
-            await expect(svgs.first()).toBeVisible({timeout: 15000});
-            const count = await svgs.count();
-            expect(count).toBeGreaterThanOrEqual(7);
+            // Seven examples and a final pair render asynchronously, one diagram at a time.
+            expect(count).toBeGreaterThanOrEqual(9);
+            await expect(diagrams.filter({has: page.locator(':scope > svg:visible')})).toHaveCount(
+                count,
+                {timeout: 15000},
+            );
         });
     });
 
