@@ -456,3 +456,36 @@ test.describe('Workspace locked dependency verification', () => {
         }
     });
 });
+
+test('overlays the exact dev-only infra tree without replacing the workspace link', () => {
+    const {workspace, standalone} = fixture();
+    const tools = '@diplodoc/infra';
+    const local = 'node_modules/' + tools;
+    const nested = local + '/node_modules/js-yaml';
+    Object.assign(workspace.packages, {[local]: {link: true, resolved: 'devops/infra'}});
+    Object.assign(standalone.packages[''], {devDependencies: {[tools]: '2.5.0'}});
+    const tool = {
+        ...locked(tools, '2.5.0'),
+        dev: true,
+        dependencies: {'js-yaml': '^4.0.0'},
+        resolved: 'https://registry.npmjs.org/@diplodoc/infra/-/infra-2.5.0.tgz',
+    };
+    Object.assign(standalone.packages, {[local]: tool, [nested]: locked('js-yaml', '4.3.2')});
+    const {lock, plan} = seedLock(workspace, standalone, 'packages/candidate');
+    expect(lock.packages[local]).toEqual({link: true, resolved: 'devops/infra'});
+    expect(lock.packages['packages/candidate/' + local]).toEqual(tool);
+    expect(lock.packages['packages/candidate/' + nested].version).toBe('4.3.2');
+    expect(plan.edges).toContainEqual({from: local, to: nested, name: 'js-yaml'});
+    for (const change of [
+        {dev: false},
+        {version: '2.4.0'},
+        {resolved: 'https://invalid.example/other.tgz'},
+    ]) {
+        Object.assign(standalone.packages, {[local]: {...tool, ...change}});
+        expect(
+            seedLock(workspace, standalone, 'packages/candidate').lock.packages[
+                'packages/candidate/' + local
+            ],
+        ).toBeUndefined();
+    }
+});
