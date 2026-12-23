@@ -103,6 +103,30 @@ function lockMode(key, names, covered, workspaces) {
     return 'uncovered';
 }
 
+function usePublishedTools(root, standaloneLock, workspaces) {
+    // The local lint/build tools must use the exact published infra package.
+    // Keep the metapackage link intact for the rest of the workspace.
+    const tools = '@diplodoc/infra';
+    if (
+        root.devDependencies?.[tools] &&
+        !root.dependencies?.[tools] &&
+        !root.optionalDependencies?.[tools] &&
+        !root.peerDependencies?.[tools]
+    ) {
+        const tool = standaloneLock.packages['node_modules/' + tools];
+        if (
+            tool?.dev &&
+            !tool.link &&
+            !tool.name &&
+            tool.version === root.devDependencies[tools] &&
+            tool.resolved ===
+                'https://registry.npmjs.org/@diplodoc/infra/-/infra-' + tool.version + '.tgz'
+        ) {
+            workspaces.delete(tools);
+        }
+    }
+}
+
 /**
  * Seed a package-local dependency tree without replacing other workspace links.
  * Both isolated producers use their own standalone lock, not each other's data.
@@ -131,6 +155,7 @@ function seedLock(workspaceLock, standaloneLock, packagePath) {
             if (names.length === 1) workspaces.add(names[0]);
         }
     }
+    usePublishedTools(root, standaloneLock, workspaces);
     const {covered, edges} = coveredPaths(standaloneLock.packages, workspaces);
     const entries = [];
     for (const [key, entry] of Object.entries(standaloneLock.packages)) {
@@ -354,7 +379,9 @@ function compareResolution(baseline, candidate) {
         const identity = (item) => item && `${item.version}|${item.integrity}|${item.resolved}`;
         if (identity(old) === identity(current)) continue;
         if ([old, current].some((item) => item && item.mode !== 'locked'))
-            throw new Error(`Changed lock dependency is not covered by workspace: ${key}`);
+            throw new Error(
+                `Changed lock dependency is not covered by workspace: ${key} (${old?.mode || 'absent'}@${old?.version || '-'} -> ${current?.mode || 'absent'}@${current?.version || '-'})`,
+            );
         changes.push({path: key, from: old?.version || null, to: current?.version || null});
     }
     return {baseline: before.size, candidate: after.size, changed: changes.length, changes};
