@@ -4,7 +4,7 @@ import {registerArticleReadingScenario} from './scenario';
 
 registerArticleReadingScenario((title, scenario) => {
     test(title, async ({page}) => {
-        const body = page.locator('.dc-doc-page__body');
+        const body = page.locator('.dc-doc-page__body, [data-article-content]');
 
         await scenario({
             async openDocument(path) {
